@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D Human – Skeletal Animation Blending</title>
+<style>
+:root{--bg:#e8e8ec;--panel:#1c1c1e;--ink:#e6e6e6;--acc:#29b6f6;--btn:#2f2f33;--mut:#777;--txt:#222;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#2a2a30;--txt:#eee}}
+:root[data-theme="dark"]{--bg:#2a2a30;--txt:#eee}
+html,body{height:100%;margin:0;background:var(--bg);overflow:hidden;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#title{position:fixed;left:10px;top:calc(10px + env(safe-area-inset-top,0px));color:var(--txt);font-weight:700;font-size:13px;pointer-events:none}
+#hint{position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));color:var(--txt);opacity:.6;pointer-events:none}
+#gui{position:fixed;right:8px;top:calc(8px + env(safe-area-inset-top,0px));width:min(270px,62vw);background:var(--panel);color:var(--ink);border-radius:4px;padding-bottom:4px;max-height:92vh;overflow:auto}
+#gui h4{margin:0;padding:6px 8px;font-size:12px;background:#111;border-top:1px solid #000}
+#gui h4:first-child{border:0}
+.row{display:flex;align-items:center;gap:6px;padding:3px 8px}
+.row label{width:76px;flex:none}
+.row input[type=range]{flex:1;min-width:0;accent-color:var(--acc)}
+.row output{width:38px;text-align:right;color:var(--acc)}
+.btn{display:block;width:calc(100% - 16px);margin:3px 8px;padding:6px;border:0;border-radius:3px;background:var(--btn);color:var(--mut);font:inherit;cursor:pointer}
+.btn.on{color:#fff;box-shadow:inset 0 0 0 1px var(--acc)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title">Skeletal Additive Animation Blending</div>
+<div id="hint">Drag = rotate · Scroll/pinch = zoom</div>
+<div id="gui"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+// ---------- Scene ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x777788, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(-3, 6, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, {left:-4, right:4, top:4, bottom:-4});
+scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshPhongMaterial({color:0xf2f2f2}));
+ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+const grid = new THREE.GridHelper(60, 60, 0xaaaaaa, 0xcccccc);
+grid.position.y = 0.002; scene.add(grid);
+
+// ---------- Character rig ----------
+const skin = new THREE.MeshStandardMaterial({color:0xf29a8e, roughness:.6});
+const joint = new THREE.MeshStandardMaterial({color:0x8a4a44, roughness:.7});
+const ell = (mat, sx, sy, sz, x=0, y=0, z=0) => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), mat);
+  m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true; return m;
+};
+const grp = (parent, x=0, y=0, z=0) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
+
+const root = grp(scene);
+const hips = grp(root);
+hips.add(ell(skin, .2, .11, .12));
+const spine = grp(hips, 0, .05, 0);
+spine.add(ell(joint, .13, .13, .1, 0, .12, 0));
+spine.add(ell(skin, .22, .26, .13, 0, .36, 0));
+const neck = grp(spine, 0, .62, 0);
+neck.add(ell(joint, .05, .05, .05));
+const head = grp(neck, 0, .08, 0);
+head.add(ell(skin, .1, .14, .11, 0, .13, 0.01));
+
+function makeArm(side) {
+  const sh = grp(spine, side*.27, .55, 0);
+  sh.add(ell(joint, .06, .06, .06));
+  sh.add(ell(skin, .05, .15, .05, 0, -.15, 0));
+  const el = grp(sh, 0, -.3, 0);
+  el.add(ell(joint, .045, .045, .045));
+  el.add(ell(skin, .042, .14, .042, 0, -.14, 0));
+  el.add(ell(skin, .05, .06, .035, 0, -.32, 0));
+  return {sh, el};
+}
+function makeLeg(side) {
+  const hp = grp(hips, side*.1, -.04, 0);
+  hp.add(ell(joint, .07, .07, .07));
+  hp.add(ell(skin, .085, .23, .08, 0, -.22, 0));
+  const kn = grp(hp, 0, -.46, 0);
+  kn.add(ell(joint, .06, .06, .06));
+  kn.add(ell(skin, .065, .22, .06, 0, -.22, 0));
+  const ft = grp(kn, 0, -.46, 0);
+  ft.add(ell(skin, .06, .04, .12, 0, -.03, .06));
+  return {hp, kn, ft};
+}
+const L = {arm:makeArm(1), leg:makeLeg(1)}, R = {arm:makeArm(-1), leg:makeLeg(-1)};
+scene.add(root);
+
+// ---------- Poses (positive = forward / bend / outward) ----------
+const K = ['y','ry','sp','sz','neck','head','hy','lHip','rHip','lKn','rKn','lSh','rSh','lEl','rEl','lShZ','rShZ','lFt','rFt'];
+const bases = {
+  idle: t => {
+    const b = Math.sin(t*1.8);
+    return {y:b*.004, sp:b*.015, lShZ:.07+b*.01, rShZ:.07+b*.01, lEl:.12, rEl:.12, hy:Math.sin(t*.6)*.08, head:Math.sin(t*.9)*.03};
+  },
+  walk: t => gait(t, 1, 1),
+  run:  t => gait(t, 1.45, 1.8)
+};
+function gait(t, f, a) {
+  const p = t*6.28*f, s = Math.sin(p), c = Math.cos(p);
+  return {
+    y:-Math.abs(s)*.03*a, ry:s*.12*a, sp:.04*a+.1*(a-1), sz:s*.03*a, hy:-s*.1*a,
+    lHip:s*.5*a, rHip:-s*.5*a,
+    lKn:Math.max(0,c)*.9*a+.05, rKn:Math.max(0,-c)*.9*a+.05,
+    lSh:-s*.55*a, rSh:s*.55*a,
+    lEl:.25+.55*(a-1)+Math.max(0,s)*.2, rEl:.25+.55*(a-1)+Math.max(0,-s)*.2,
+    lShZ:.06, rShZ:.06, lFt:-Math.max(0,c)*.3, rFt:-Math.max(0,-c)*.3
+  };
+}
+const adds = {
+  sneak_pose: (t,w) => ({y:-.16*w, sp:.45*w, neck:-.2*w, head:.1*w, lKn:.7*w, rKn:.7*w, lHip:.35*w, rHip:.35*w, lSh:.25*w, rSh:.25*w, lEl:.5*w, rEl:.5*w}),
+  sad_pose:   (t,w) => ({sp:.3*w, neck:.3*w, head:.35*w, lSh:.2*w, rSh:.2*w, lShZ:-.05*w, rShZ:-.05*w, y:-.02*w}),
+  agree:      (t,w) => ({head:Math.sin(t*7)*.35*w}),
+  headShake:  (t,w) => ({hy:Math.sin(t*9)*.6*w})
+};
+
+// ---------- State & GUI ----------
+const state = {base:'idle', add:{sneak_pose:0, sad_pose:0, agree:0, headShake:0}, speed:1};
+const bw = {none:0, idle:1, walk:0, run:0};
+const gui = document.getElementById('gui');
+const sec = n => { const h = document.createElement('h4'); h.textContent = '▾ ' + n; gui.appendChild(h); };
+sec('Controls'); sec('Base Actions');
+const btns = {};
+['none','idle','walk','run'].forEach(n => {
+  const b = document.createElement('button');
+  b.className = 'btn' + (n === 'idle' ? ' on' : ''); b.textContent = n[0].toUpperCase() + n.slice(1);
+  b.onclick = () => { state.base = n; Object.values(btns).forEach(x => x.classList.remove('on')); b.classList.add('on'); };
+  btns[n] = b; gui.appendChild(b);
+});
+const slider = (label, min, max, val, step, cb) => {
+  const r = document.createElement('div'); r.className = 'row';
+  r.innerHTML = `<label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}"><output>${val}</output>`;
+  const i = r.querySelector('input'), o = r.querySelector('output');
+  i.oninput = () => { o.textContent = (+i.value).toFixed(2).replace(/\.?0+$/, '') || '0'; cb(+i.value); };
+  gui.appendChild(r);
+};
+sec('Additive Action Weights');
+Object.keys(state.add).forEach(k => slider(k, 0, 1, 0, .01, v => state.add[k] = v));
+sec('General Speed');
+slider('time scale', 0, 1.5, 1, .01, v => state.speed = v);
+
+// ---------- Camera orbit ----------
+const orb = {az:.5, el:.18, d:5.2};
+let drag = null; const pts = new Map(); let pinch = 0;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); drag = {x:e.clientX, y:e.clientY}; });
+canvas.addEventListener('pointerup', e => { pts.delete(e.pointerId); pinch = 0; drag = pts.size ? drag : null; });
+canvas.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, e);
+  if (pts.size === 2) {
+    const [a, b] = [...pts.values()], d = Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY);
+    if (pinch) orb.d = Math.min(12, Math.max(2.5, orb.d * pinch / d));
+    pinch = d; return;
+  }
+  orb.az -= (e.clientX - drag.x) * .008;
+  orb.el = Math.min(1.4, Math.max(-.1, orb.el + (e.clientY - drag.y) * .006));
+  drag = {x:e.clientX, y:e.clientY};
+});
+canvas.addEventListener('wheel', e => { e.preventDefault(); orb.d = Math.min(12, Math.max(2.5, orb.d + e.deltaY * .004)); }, {passive:false});
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// ---------- Loop ----------
+let t = 0, last = performance.now(), gz = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const sdt = dt * state.speed; t += sdt;
+  for (const k in bw) bw[k] += ((state.base === k ? 1 : 0) - bw[k]) * Math.min(1, dt * 6);
+
+  const P = {}; K.forEach(k => P[k] = 0);
+  const mix = o => { for (const k in o) P[k] += o[k]; };
+  for (const n of ['idle','walk','run']) {
+    const w = bw[n]; if (w < .002) continue;
+    const o = bases[n](t); for (const k in o) P[k] += o[k] * w;
+  }
+  for (const n in adds) if (state.add[n] > 0) mix(adds[n](t, state.add[n]));
+
+  root.position.y = .98 + P.y;
+  hips.rotation.y = P.ry;
+  spine.rotation.set(P.sp, -P.ry * .8, P.sz);
+  neck.rotation.x = P.neck;
+  head.rotation.set(P.head, P.hy, 0);
+  L.leg.hp.rotation.x = -P.lHip; R.leg.hp.rotation.x = -P.rHip;
+  L.leg.kn.rotation.x = P.lKn;   R.leg.kn.rotation.x = P.rKn;
+  L.leg.ft.rotation.x = P.lFt;   R.leg.ft.rotation.x = P.rFt;
+  L.arm.sh.rotation.set(-P.lSh, 0, P.lShZ); R.arm.sh.rotation.set(-P.rSh, 0, -P.rShZ);
+  L.arm.el.rotation.x = -P.lEl;  R.arm.el.rotation.x = -P.rEl;
+
+  // ground scrolls so walking/running feels like movement
+  gz = (gz - sdt * (bw.walk * 1.4 + bw.run * 3.6)) % 1;
+  grid.position.z = gz;
+
+  camera.position.set(Math.sin(orb.az) * Math.cos(orb.el) * orb.d, 1 + Math.sin(orb.el) * orb.d, Math.cos(orb.az) * Math.cos(orb.el) * orb.d);
+  camera.lookAt(0, 1, 0);
+  renderer.setClearColor(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#e8e8ec');
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
