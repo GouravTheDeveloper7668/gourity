@@ -1,0 +1,25 @@
+# Environments
+venv/
+env/
+.env
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Logs
+logs/
+*.log
+
+# VSCode
+.vscode/
+
+# PySide6 / Qt
+*.ui
+*.qrc
+
+# Python project files
+*.egg-info/
+.installed.cfg
+*.egg
